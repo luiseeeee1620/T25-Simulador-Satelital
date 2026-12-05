@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>T25 - Retardo GEO y LEO</title>
+<style>
+*{box-sizing:border-box}body{font-family:Arial,sans-serif;font-size:13px;background:#f4f4f4;color:#202020;margin:0;padding:35px 15px}.panel{max-width:700px;margin:auto;background:#fff;border:1px solid #ccc;padding:19px 22px}h1{font-size:17px;font-weight:600;margin:0 0 22px}label{font-size:13px}input{font:inherit;border:1px solid #aaa;border-radius:2px;padding:5px 6px;width:75px}input[type=checkbox]{width:auto;vertical-align:middle}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:19px}.row button{margin-left:auto}button{font:inherit;padding:6px 12px;border:1px solid #999;border-radius:2px;background:#eee;cursor:pointer}button:hover{background:#ddd}button:focus-visible,input:focus-visible{outline:2px solid #647fa4}table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:12px}th,td{border:1px solid #ccc;padding:8px 6px;text-align:right}th:first-child,td:first-child{text-align:left}th{font-weight:600;background:#eee}.bars-title{margin-bottom:12px}.barrow{display:flex;align-items:center;gap:9px;margin:8px 0}.barlabel{width:97px;text-align:right;flex-shrink:0}.track{background:#fafafa;flex:1;height:16px}.fill{height:16px;background:#9db5d1;border:1px solid #849bb6;min-width:1px}.value{width:62px;text-align:left}footer{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-top:20px;color:#555;font-size:11px}.error{color:#a32626;margin:-12px 0 14px;min-height:16px}fieldset{border:0;padding:0;margin:0}@media(max-width:600px){body{padding:12px 5px}.panel{padding:14px}table{font-size:11px}th,td{padding:5px 2px}.barlabel{width:82px}.row button{margin-left:0}}
+</style>
+</head>
+<body>
+<main class="panel">
+<h1>Retardo de propagación GEO y LEO</h1>
+<div class="row">
+<label for="elevation">Elevación (°):</label><input id="elevation" type="number" min="0" max="90" step="any" value="90">
+<label><input type="checkbox" id="customCheck"> Altura adicional (km)</label>
+<input id="altitude" type="number" min="0.00001" max="100000" step="any" value="1200" disabled aria-label="Altura adicional en kilómetros">
+<button id="calculate">Calcular</button>
+</div>
+<div id="error" class="error" role="alert"></div>
+<table aria-label="Resultados de propagación"><thead><tr><th>Órbita</th><th>Altura (km)</th><th>Distancia (km)</th><th>Salto (ms)</th><th>RTT (ms)</th></tr></thead><tbody id="results"></tbody></table>
+<div class="bars-title">RTT aproximado (ms)</div><div id="bars"></div>
+<footer><span>Valores ideales de propagación; no incluyen retardo de red.</span><button id="export">Exportar CSV</button></footer>
+</main>
+<script>
+'use strict';
+const R=6371,C=299792.458;
+const orbits=[['GEO',35786],['LEO polar',850],['LEO comercial',550]];
+let calculated=[];
+const $=id=>document.getElementById(id);
+$('customCheck').addEventListener('change',()=>{$('altitude').disabled=!$('customCheck').checked;});
+function delay(h,e){
+ if(!Number.isFinite(h)||h<=0||h>100000)throw Error('La altura debe ser mayor que 0 y menor o igual que 100000 km.');
+ if(!Number.isFinite(e)||e<0||e>90)throw Error('La elevación debe estar entre 0° y 90°.');
+ const rad=e*Math.PI/180;
+ const d=Math.sqrt((R+h)**2-(R*Math.cos(rad))**2)-R*Math.sin(rad);
+ return {distance:d,oneway:2*d/C*1000,rtt:4*d/C*1000};
+}
+function calculate(){
+ try{
+  const e=Number($('elevation').value);
+  if($('elevation').value.trim()==='')throw Error('Introduce el ángulo de elevación.');
+  const items=orbits.map(x=>x.slice());
+  if($('customCheck').checked){
+    if($('altitude').value.trim()==='')throw Error('Introduce la altura adicional.');
+    items.push(['Personalizada',Number($('altitude').value)]);
+  }
+  calculated=items.map(([name,h])=>({name,h,e,...delay(h,e)}));
+  $('error').textContent='';
+  $('results').replaceChildren();
+  $('bars').replaceChildren();
+  const max=Math.max(...calculated.map(x=>x.rtt));
+  for(const x of calculated){
+    const row=document.createElement('tr');
+    for(const s of [x.name,x.h.toFixed(0),x.distance.toFixed(1),x.oneway.toFixed(2),x.rtt.toFixed(2)]){
+      const cell=document.createElement('td');cell.textContent=s;row.appendChild(cell);
+    }
+    $('results').appendChild(row);
+    const barRow=document.createElement('div');barRow.className='barrow';
+    const label=document.createElement('span');label.className='barlabel';label.textContent=x.name;
+    const track=document.createElement('div');track.className='track';
+    const bar=document.createElement('div');bar.className='fill';bar.style.width=(100*x.rtt/max)+'%';track.appendChild(bar);
+    const number=document.createElement('span');number.className='value';number.textContent=x.rtt.toFixed(1);
+    barRow.append(label,track,number);$('bars').appendChild(barRow);
+  }
+ }catch(err){$('error').textContent=err.message;}
+}
+$('calculate').addEventListener('click',calculate);
+for(const field of ['elevation','altitude'])$(field).addEventListener('keydown',ev=>{if(ev.key==='Enter')calculate();});
+$('export').addEventListener('click',()=>{
+ if(!calculated.length)return;
+ const header=['Orbita','Altura_km','Elevacion_grados','Distancia_km','Salto_ms','RTT_ms'];
+ const rows=calculated.map(x=>[x.name,x.h,x.e,x.distance.toFixed(6),x.oneway.toFixed(6),x.rtt.toFixed(6)]);
+ const csv=[header,...rows].map(row=>row.join(';')).join('\r\n');
+ const blob=new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'});
+ const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='retardos_satelitales.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);
+});
+calculate();
+</script>
+</body>
+</html>
